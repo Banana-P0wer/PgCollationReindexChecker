@@ -4,7 +4,7 @@ from typing import Any
 
 from .decision import classifyCollationVersion, decideScanResult
 from .discovery import listIndexCollationRows
-from .models import CollationDependency, DatabaseFailure, ScanResult
+from .models import CollationDependency, DatabaseFailure, ScanResult, TargetVersions
 from .progress import ProgressReporter
 
 
@@ -16,6 +16,7 @@ def scanDatabase(
     schema: str | None = None,
     includeSystem: bool = False,
     largest: int | None = None,
+    targetVersions: TargetVersions | None = None,
 ) -> list[ScanResult]:
     rows = listIndexCollationRows(
         options=options,
@@ -25,7 +26,7 @@ def scanDatabase(
         schema=schema,
         includeSystem=includeSystem,
     )
-    return limitScanResults(buildScanResults(rows), largest)
+    return limitScanResults(buildScanResults(rows, targetVersions), largest)
 
 
 def scanDatabasesWithFailures(
@@ -36,6 +37,7 @@ def scanDatabasesWithFailures(
     schema: str | None = None,
     includeSystem: bool = False,
     largest: int | None = None,
+    targetVersions: TargetVersions | None = None,
     progress: ProgressReporter | None = None,
     continueOnError: bool = False,
 ) -> tuple[list[ScanResult], list[DatabaseFailure]]:
@@ -54,6 +56,7 @@ def scanDatabasesWithFailures(
                     schema=schema,
                     includeSystem=includeSystem,
                     largest=largest,
+                    targetVersions=targetVersions,
                 )
             )
         except Exception as exc:
@@ -65,13 +68,14 @@ def scanDatabasesWithFailures(
     return sortScanResults(results), failures
 
 
-def buildScanResults(rows: list[dict[str, Any]]) -> list[ScanResult]:
+def buildScanResults(rows: list[dict[str, Any]], targetVersions: TargetVersions | None = None) -> list[ScanResult]:
     grouped: dict[tuple[str, int], ScanResult] = {}
     statuses: dict[tuple[str, int], list[str]] = {}
 
     for row in rows:
         key = (row["database_name"], row["index_oid"])
-        status = classifyCollationVersion(row["stored_version"], row["actual_version"])
+        targetVersion, comparisonVersion, comparisonSource = comparisonVersionFor(row, targetVersions)
+        status = classifyCollationVersion(row["stored_version"], comparisonVersion)
         dependency = CollationDependency(
             databaseName=row["database_name"],
             keyPosition=row["key_position"],
@@ -90,6 +94,9 @@ def buildScanResults(rows: list[dict[str, Any]]) -> list[ScanResult]:
             versionSource=row["version_source"],
             status=status,
             refreshSql=row["refresh_sql"],
+            targetVersion=targetVersion,
+            comparisonVersion=comparisonVersion,
+            comparisonSource=comparisonSource,
         )
 
         if key not in grouped:
@@ -118,6 +125,18 @@ def buildScanResults(rows: list[dict[str, Any]]) -> list[ScanResult]:
         result.decision = decideScanResult(statuses[key])
 
     return sortScanResults(list(grouped.values()))
+
+
+def comparisonVersionFor(
+    row: dict[str, Any],
+    targetVersions: TargetVersions | None,
+) -> tuple[str | None, str | None, str]:
+    targetVersion = targetVersions.forProvider(row["effective_provider"]) if targetVersions else None
+    if targetVersion is None:
+        return None, row["actual_version"], "actual"
+    if row["stored_version"] is None and row["actual_version"] is None:
+        return None, None, "actual"
+    return targetVersion, targetVersion, "target"
 
 
 def sortScanResults(results: list[ScanResult]) -> list[ScanResult]:

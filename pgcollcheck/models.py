@@ -41,6 +41,30 @@ AMCHECK_SKIPPED_PERMISSION_DENIED = "SKIPPED_PERMISSION_DENIED"
 AMCHECK_UNKNOWN_ERROR = "UNKNOWN_ERROR"
 
 
+@dataclass(frozen=True)
+class TargetVersions:
+    libc: str | None = None
+    icu: str | None = None
+
+    def isEmpty(self) -> bool:
+        return self.libc is None and self.icu is None
+
+    def forProvider(self, effectiveProvider: str) -> str | None:
+        if effectiveProvider == "c":
+            return self.libc
+        if effectiveProvider == "i":
+            return self.icu
+        return None
+
+    def toDict(self) -> dict[str, str]:
+        values: dict[str, str] = {}
+        if self.libc is not None:
+            values["libc"] = self.libc
+        if self.icu is not None:
+            values["icu"] = self.icu
+        return values
+
+
 @dataclass
 class CollationDependency:
     databaseName: str
@@ -60,6 +84,9 @@ class CollationDependency:
     versionSource: str
     status: str
     refreshSql: str
+    targetVersion: str | None = None
+    comparisonVersion: str | None = None
+    comparisonSource: str = "actual"
 
     @property
     def providerName(self) -> str:
@@ -89,6 +116,9 @@ class CollationDependency:
             "effective_provider": self.effectiveProvider,
             "stored_version": self.storedVersion,
             "actual_version": self.actualVersion,
+            "target_version": self.targetVersion,
+            "comparison_version": self.comparisonVersion,
+            "comparison_source": self.comparisonSource,
             "version_source": self.versionSource,
             "status": self.status,
             "refresh_sql": self.refreshSql,
