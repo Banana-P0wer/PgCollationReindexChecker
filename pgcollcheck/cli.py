@@ -10,6 +10,7 @@ from .errors import PgCollCheckError
 from .exit_codes import ERROR, OK, PARTIAL_FAILURE, REINDEX_RECOMMENDED, UNKNOWN
 from .models import (
     AMCHECK_FAILED,
+    TargetVersions,
     VERDICT_REINDEX_BY_AMCHECK,
     VERDICT_REINDEX_BY_BOTH,
     VERDICT_REINDEX_BY_VERSION,
@@ -23,6 +24,7 @@ from .server import ensureSupportedPostgres
 def main(argv: list[str] | None = None) -> int:
     parser = buildParser()
     args = parser.parse_args(argv)
+    validateArgs(parser, args)
     options = ConnectionOptions(
         dsn=args.dsn,
         host=args.host,
@@ -36,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
             ensureSupportedPostgres(options, versionCheckDatabase(args))
         if args.command == "scan":
             return runScan(args, options)
+        if args.command == "forecast":
+            return runForecast(args, options)
         if args.command == "verify":
             return runVerify(args, options)
         if args.command == "compare":
@@ -62,6 +66,9 @@ def buildParser() -> argparse.ArgumentParser:
 
     scan = subparsers.add_parser("scan", parents=[connectionParent()], help="compare stored and actual collation versions")
     addScanArgs(scan, includeAccessMethod=True)
+
+    forecast = subparsers.add_parser("forecast", parents=[connectionParent()], help="forecast REINDEX needs for target collation versions")
+    addForecastArgs(forecast)
 
     verify = subparsers.add_parser("verify", parents=[connectionParent()], help="run amcheck for B-tree indexes with collatable keys")
     addVerifyArgs(verify)
@@ -124,6 +131,22 @@ def addScanArgs(parser: argparse.ArgumentParser, includeAccessMethod: bool = Fal
     parser.add_argument("--strict-exit-code", dest="strictExitCode", action="store_true", help="Return code 2 when REINDEX is recommended.")
 
 
+def addForecastArgs(parser: argparse.ArgumentParser) -> None:
+    addScanArgs(parser, includeAccessMethod=True)
+    parser.add_argument(
+        "--target-libc-version",
+        dest="targetLibcVersion",
+        type=nonEmptyString,
+        help="Future libc collation version to compare against stored versions.",
+    )
+    parser.add_argument(
+        "--target-icu-version",
+        dest="targetIcuVersion",
+        type=nonEmptyString,
+        help="Future ICU collation version to compare against stored versions.",
+    )
+
+
 def addVerifyArgs(parser: argparse.ArgumentParser) -> None:
     addScanArgs(parser)
     parser.add_argument(
@@ -172,6 +195,34 @@ def runScan(args: argparse.Namespace, options: ConnectionOptions) -> int:
         onlyMismatches=args.onlyMismatches,
         failures=failures,
         scope=reportScope(args, databases),
+    )
+    return commandExitCode(args.strictExitCode, [result.decision for result in results], failures)
+
+
+def runForecast(args: argparse.Namespace, options: ConnectionOptions) -> int:
+    databases = resolveDatabases(args, options)
+    targetVersions = targetVersionsFromArgs(args)
+    results, failures = scanDatabasesWithFailures(
+        options=options,
+        databases=databases,
+        provider=args.provider,
+        accessMethod=args.accessMethod,
+        schema=args.schema,
+        includeSystem=args.includeSystem,
+        largest=args.largest,
+        targetVersions=targetVersions,
+        progress=ProgressReporter(args.progress),
+        continueOnError=args.allDatabases,
+    )
+    results = filterScanResults(results, args.onlyMismatches)
+    writeScanReport(
+        results,
+        args.format,
+        args.output,
+        onlyMismatches=args.onlyMismatches,
+        failures=failures,
+        scope=reportScope(args, databases),
+        command="forecast",
     )
     return commandExitCode(args.strictExitCode, [result.decision for result in results], failures)
 
@@ -321,6 +372,10 @@ def reportScope(args: argparse.Namespace, databases: list[str]) -> dict[str, obj
     for attrName, scopeName in optionalScopeFields.items():
         if hasattr(args, attrName):
             scope[scopeName] = getattr(args, attrName)
+    if hasattr(args, "targetLibcVersion") or hasattr(args, "targetIcuVersion"):
+        targetVersions = targetVersionsFromArgs(args).toDict()
+        if targetVersions:
+            scope["target_versions"] = targetVersions
     return scope
 
 
@@ -329,6 +384,24 @@ def positiveInt(value: str) -> int:
     if parsed < 1:
         raise argparse.ArgumentTypeError("value must be a positive integer")
     return parsed
+
+
+def nonEmptyString(value: str) -> str:
+    if not value:
+        raise argparse.ArgumentTypeError("value must not be empty")
+    return value
+
+
+def validateArgs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.command == "forecast" and not (args.targetLibcVersion or args.targetIcuVersion):
+        parser.error("forecast requires --target-libc-version and/or --target-icu-version")
+
+
+def targetVersionsFromArgs(args: argparse.Namespace) -> TargetVersions:
+    return TargetVersions(
+        libc=getattr(args, "targetLibcVersion", None),
+        icu=getattr(args, "targetIcuVersion", None),
+    )
 
 
 def filterScanResults(results, onlyMismatches: bool):

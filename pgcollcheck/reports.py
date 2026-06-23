@@ -30,13 +30,14 @@ def writeScanReport(
     onlyMismatches: bool = False,
     failures: list[DatabaseFailure] | None = None,
     scope: dict[str, Any] | None = None,
+    command: str = "scan",
 ) -> None:
     failures = failures or []
     if outputFormat == "json":
         writeText(
             json.dumps(
                 buildJsonReport(
-                    command="scan",
+                    command=command,
                     results=[result.toDict() for result in results],
                     failures=failures,
                     scope=scope,
@@ -51,7 +52,7 @@ def writeScanReport(
             output,
         )
         return
-    writeText(formatScanTable(results, onlyMismatches, failures), output)
+    writeText(formatScanTable(results, onlyMismatches, failures, command=command), output)
 
 
 def writeVerifyReport(
@@ -147,11 +148,14 @@ def formatScanTable(
     results: list[ScanResult],
     onlyMismatches: bool = False,
     failures: list[DatabaseFailure] | None = None,
+    command: str = "scan",
 ) -> str:
     failures = failures or []
     if not results:
         failureText = formatFailures(failures)
         if onlyMismatches:
+            if command == "forecast":
+                return "No forecasted collation version mismatches or UNKNOWN states were found.\n" + failureText
             return "No collation version mismatches or UNKNOWN states were found.\n" + failureText
         return "No B-tree indexes with collatable keys were found.\n" + failureText
 
@@ -177,7 +181,10 @@ def formatScanTable(
         lines.append("REINDEX commands:")
         lines.extend(f"  {command}" for command in reindexCommands)
     else:
-        lines.append("No collation version mismatches were found.")
+        if command == "forecast":
+            lines.append("No forecasted collation version mismatches were found.")
+        else:
+            lines.append("No collation version mismatches were found.")
 
     if unknownResults:
         lines.append("")
@@ -310,11 +317,13 @@ def formatCollations(result: ScanResult) -> str:
         name = dependency.quotedQualifiedCollation
         provider = dependency.providerName
         status = dependency.status
-        if dependency.storedVersion is None and dependency.actualVersion is None:
+        comparedVersion = dependency.comparisonVersion
+        if dependency.storedVersion is None and comparedVersion is None:
             version = "unversioned"
         else:
-            version = f"{dependency.storedVersion or '?'}->{dependency.actualVersion or '?'}"
-        parts.append(f"{keyLabel}:{name}/{provider}/{version}/{status}")
+            version = f"{dependency.storedVersion or '?'}->{comparedVersion or '?'}"
+        source = "/TARGET" if dependency.comparisonSource == "target" else ""
+        parts.append(f"{keyLabel}:{name}/{provider}/{version}{source}/{status}")
     return "; ".join(parts)
 
 

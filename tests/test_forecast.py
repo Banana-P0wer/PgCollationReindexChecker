@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
 
+from pgcollcheck.cli import buildParser, main, reportScope
 from pgcollcheck.models import TargetVersions, VERDICT_OK, VERDICT_REINDEX_BY_VERSION
+from pgcollcheck.reports import formatScanTable, writeScanReport
 from pgcollcheck.scanner import buildScanResults
 
 
@@ -61,6 +68,70 @@ class ForecastScanResultTest(unittest.TestCase):
         self.assertIsNone(dependency.targetVersion)
         self.assertEqual(dependency.comparisonVersion, "153.121")
         self.assertEqual(dependency.comparisonSource, "actual")
+
+    def testForecastCommandRequiresAtLeastOneTargetVersion(self) -> None:
+        with redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as exc:
+                main(["forecast", "--database", "testdb"])
+
+        self.assertEqual(exc.exception.code, 2)
+
+    def testForecastScopeIncludesTargetVersions(self) -> None:
+        parser = buildParser()
+        args = parser.parse_args(
+            [
+                "forecast",
+                "--database",
+                "testdb",
+                "--target-libc-version",
+                "2.40",
+                "--target-icu-version",
+                "153.122",
+            ]
+        )
+
+        scope = reportScope(args, ["testdb"])
+
+        self.assertEqual(scope["target_versions"], {"libc": "2.40", "icu": "153.122"})
+
+    def testForecastJsonReportUsesForecastCommand(self) -> None:
+        result = buildScanResults(
+            [
+                row(
+                    effectiveProvider="c",
+                    storedVersion="2.39",
+                    actualVersion="2.39",
+                )
+            ],
+            TargetVersions(libc="2.40"),
+        )[0]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output = Path(tmpdir) / "forecast.json"
+            writeScanReport([result], "json", str(output), command="forecast")
+            payload = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(payload["command"], "forecast")
+        dependency = payload["results"][0]["dependencies"][0]
+        self.assertEqual(dependency["target_version"], "2.40")
+        self.assertEqual(dependency["comparison_version"], "2.40")
+        self.assertEqual(dependency["comparison_source"], "target")
+
+    def testForecastTableMarksTargetComparison(self) -> None:
+        result = buildScanResults(
+            [
+                row(
+                    effectiveProvider="c",
+                    storedVersion="2.39",
+                    actualVersion="2.39",
+                )
+            ],
+            TargetVersions(libc="2.40"),
+        )[0]
+
+        text = formatScanTable([result], command="forecast")
+
+        self.assertIn("2.39->2.40/TARGET/VERSION_MISMATCH", text)
 
 
 def row(
