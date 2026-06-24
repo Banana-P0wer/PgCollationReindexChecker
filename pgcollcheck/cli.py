@@ -145,6 +145,7 @@ def addForecastArgs(parser: argparse.ArgumentParser) -> None:
         type=nonEmptyString,
         help="Future ICU collation version to compare against stored versions.",
     )
+    parser.add_argument("--sql-output", dest="sqlOutput", help="Write generated forecast REINDEX SQL to this file.")
 
 
 def addVerifyArgs(parser: argparse.ArgumentParser) -> None:
@@ -224,6 +225,8 @@ def runForecast(args: argparse.Namespace, options: ConnectionOptions) -> int:
         scope=reportScope(args, databases),
         command="forecast",
     )
+    if args.sqlOutput:
+        writeReindexPlan(results, args.sqlOutput, includeDatabaseSwitches=args.allDatabases, planKind="forecast")
     return commandExitCode(args.strictExitCode, [result.decision for result in results], failures)
 
 
