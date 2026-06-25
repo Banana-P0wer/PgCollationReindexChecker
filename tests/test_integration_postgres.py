@@ -55,6 +55,14 @@ class PostgresIntegrationTest(unittest.TestCase):
             )
             cur.execute(
                 f"""
+                CREATE COLLATION "{cls.schemaName}".und_icu_current (
+                    provider = icu,
+                    locale = 'und'
+                )
+                """
+            )
+            cur.execute(
+                f"""
                 CREATE TABLE "{cls.schemaName}".sample_strings (
                     id integer PRIMARY KEY,
                     name text NOT NULL,
@@ -77,6 +85,13 @@ class PostgresIntegrationTest(unittest.TestCase):
                 CREATE INDEX sample_strings_name_icu_mismatch_idx
                 ON "{cls.schemaName}".sample_strings
                 (name COLLATE "{cls.schemaName}".und_icu_mismatch)
+                """
+            )
+            cur.execute(
+                f"""
+                CREATE INDEX sample_strings_name_icu_current_idx
+                ON "{cls.schemaName}".sample_strings
+                (name COLLATE "{cls.schemaName}".und_icu_current)
                 """
             )
             cur.execute(
@@ -111,6 +126,7 @@ class PostgresIntegrationTest(unittest.TestCase):
             self.schemaName,
             "--provider",
             "icu",
+            "--only-mismatches",
             "--format",
             "json",
             "--strict-exit-code",
@@ -147,6 +163,48 @@ class PostgresIntegrationTest(unittest.TestCase):
         for result in results:
             self.assertEqual(result["dependencies"][0]["provider_name"], "icu")
             self.assertEqual(result["dependencies"][0]["status"], "VERSION_MISMATCH")
+
+    def testForecastReportsCurrentIcuIndexForTargetVersion(self) -> None:
+        projectRoot = Path(__file__).resolve().parents[1]
+        command = [
+            sys.executable,
+            "-m",
+            "pgcollcheck",
+            "forecast",
+            "--database",
+            self.database,
+            "--schema",
+            self.schemaName,
+            "--provider",
+            "icu",
+            "--target-icu-version",
+            "999.0",
+            "--only-mismatches",
+            "--format",
+            "json",
+            "--strict-exit-code",
+        ]
+
+        completed = subprocess.run(
+            command,
+            cwd=projectRoot,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["command"], "forecast")
+        byName = {result["index_name"]: result for result in report["results"]}
+        currentIndex = byName["sample_strings_name_icu_current_idx"]
+        dependency = currentIndex["dependencies"][0]
+        self.assertEqual(currentIndex["decision"], "REINDEX_RECOMMENDED_BY_COLLATION_VERSION")
+        self.assertEqual(dependency["target_version"], "999.0")
+        self.assertEqual(dependency["comparison_version"], "999.0")
+        self.assertEqual(dependency["comparison_source"], "target")
+        self.assertEqual(dependency["status"], "VERSION_MISMATCH")
 
     def testScanReportsDefaultCollationIndex(self) -> None:
         projectRoot = Path(__file__).resolve().parents[1]
