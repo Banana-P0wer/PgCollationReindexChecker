@@ -318,6 +318,8 @@ def formatCollations(result: ScanResult) -> str:
         provider = dependency.providerName
         status = dependency.status
         comparedVersion = dependency.comparisonVersion
+        if comparedVersion is None and dependency.comparisonSource != "target":
+            comparedVersion = dependency.actualVersion
         if dependency.storedVersion is None and comparedVersion is None:
             version = "unversioned"
         else:

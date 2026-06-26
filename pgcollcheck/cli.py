@@ -396,8 +396,16 @@ def nonEmptyString(value: str) -> str:
 
 
 def validateArgs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.command == "forecast" and not (args.targetLibcVersion or args.targetIcuVersion):
+    if args.command != "forecast":
+        return
+    if not (args.targetLibcVersion or args.targetIcuVersion):
         parser.error("forecast requires --target-libc-version and/or --target-icu-version")
+    if args.provider == "libc" and not args.targetLibcVersion:
+        parser.error("forecast with --provider libc requires --target-libc-version")
+    if args.provider == "icu" and not args.targetIcuVersion:
+        parser.error("forecast with --provider icu requires --target-icu-version")
+    if args.provider == "builtin":
+        parser.error("forecast supports libc and ICU target versions; use scan for builtin collations")
 
 
 def targetVersionsFromArgs(args: argparse.Namespace) -> TargetVersions:

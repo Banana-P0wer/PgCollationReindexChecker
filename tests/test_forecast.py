@@ -70,9 +70,36 @@ class ForecastScanResultTest(unittest.TestCase):
         self.assertEqual(dependency.comparisonSource, "actual")
 
     def testForecastCommandRequiresAtLeastOneTargetVersion(self) -> None:
+        self.assertForecastError(["forecast", "--database", "testdb"])
+
+    def testForecastProviderMustMatchTargetVersion(self) -> None:
+        self.assertForecastError(
+            [
+                "forecast",
+                "--database",
+                "testdb",
+                "--provider",
+                "libc",
+                "--target-icu-version",
+                "153.122",
+            ]
+        )
+        self.assertForecastError(
+            [
+                "forecast",
+                "--database",
+                "testdb",
+                "--provider",
+                "builtin",
+                "--target-libc-version",
+                "2.40",
+            ]
+        )
+
+    def assertForecastError(self, argv: list[str]) -> None:
         with redirect_stderr(StringIO()):
             with self.assertRaises(SystemExit) as exc:
-                main(["forecast", "--database", "testdb"])
+                main(argv)
 
         self.assertEqual(exc.exception.code, 2)
 
